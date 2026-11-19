@@ -110,7 +110,7 @@ class CsrfOriginIntegrationTest {
     }
 
     private Cookie refreshCookie() {
-        return new Cookie("__Host-refreshToken", jwtService.generateRefreshToken(userId, 0));
+        return new Cookie("__Host-refreshToken", jwtService.generateRefreshToken(userId, 0, "test-session"));
     }
 
     private ResultActions expectRejected(MockHttpServletRequestBuilder request) throws Exception {

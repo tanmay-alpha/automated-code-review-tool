@@ -155,7 +155,7 @@ class SecurityIntegrationTest {
 
     @Test
     void refreshTokenIsNotAcceptedAsAccessToken() throws Exception {
-        String refresh = jwtService.generateRefreshToken(UUID.randomUUID(), 0);
+        String refresh = jwtService.generateRefreshToken(UUID.randomUUID(), 0, "test-session");
 
         mockMvc.perform(get("/api/test/protected").header("Authorization", "Bearer " + refresh))
                 .andExpect(status().isUnauthorized());
@@ -172,11 +172,28 @@ class SecurityIntegrationTest {
                 .andExpect(jsonPath("$.status").value(503));
     }
 
+    /** A14: diagnostics reports a Redis outage instead of being locked out by it; other routes still fail closed. */
+    @Test
+    void diagnosticsIsServedWhenRevocationCheckIsUnavailable() throws Exception {
+        doThrow(new RedisConnectionFailureException("redis down")).when(redis).hasKey(any());
+        String token = jwtService.generateAccessToken(UUID.randomUUID(), "test-user", 0);
+
+        mockMvc.perform(get("/api/diagnostics").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.components.redis").exists());
+        mockMvc.perform(get("/api/test/protected").header("Authorization", "Bearer " + token))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("AUTH_UNAVAILABLE"));
+        // A forged or foreign token is still rejected on the diagnostics path.
+        mockMvc.perform(get("/api/diagnostics").header("Authorization", "Bearer " + token + "x"))
+                .andExpect(status().isUnauthorized());
+    }
+
     @Test
     void refreshFailsClosedWhenSessionStoreIsUnavailable() throws Exception {
         when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
                 .thenThrow(new RedisConnectionFailureException("redis down"));
-        String refresh = jwtService.generateRefreshToken(UUID.randomUUID(), 0);
+        String refresh = jwtService.generateRefreshToken(UUID.randomUUID(), 0, "test-session");
 
         mockMvc.perform(post("/api/auth/refresh").cookie(new jakarta.servlet.http.Cookie("__Host-refreshToken", refresh))
                         .header("Origin", "http://localhost:3000"))
@@ -189,7 +206,7 @@ class SecurityIntegrationTest {
     void refreshWithTokenThatIsNotTheCurrentSessionIsRejected() throws Exception {
         // The compare-and-set script found a different token (and revoked the session).
         when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenReturn(0L);
-        String refresh = jwtService.generateRefreshToken(UUID.randomUUID(), 0);
+        String refresh = jwtService.generateRefreshToken(UUID.randomUUID(), 0, "test-session");
 
         mockMvc.perform(post("/api/auth/refresh").cookie(new jakarta.servlet.http.Cookie("__Host-refreshToken", refresh))
                         .header("Origin", "http://localhost:3000"))
@@ -202,7 +219,7 @@ class SecurityIntegrationTest {
     void refreshRotatesSessionWithSingleCompareAndSet() throws Exception {
         UUID userId = UUID.randomUUID();
         when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenReturn(1L);
-        String refresh = jwtService.generateRefreshToken(userId, 0);
+        String refresh = jwtService.generateRefreshToken(userId, 0, "test-session");
 
         mockMvc.perform(post("/api/auth/refresh").cookie(new jakarta.servlet.http.Cookie("__Host-refreshToken", refresh))
                         .header("Origin", "http://localhost:3000"))
@@ -214,7 +231,7 @@ class SecurityIntegrationTest {
         ArgumentCaptor<Object> rotatedTo = ArgumentCaptor.forClass(Object.class);
         verify(redis).execute(any(RedisScript.class), keys.capture(),
                 eq(refresh), rotatedTo.capture(), eq("604800"));
-        assertThat(keys.getValue()).containsExactly("session:refresh:" + userId);
+        assertThat(keys.getValue()).containsExactly("session:refresh:" + userId + ":test-session");
         assertThat(rotatedTo.getValue()).isNotEqualTo(refresh);
         // No separate read-then-write: the rotation is one atomic script call.
         verify(redis.opsForValue(), never()).get(anyString());
@@ -236,10 +253,14 @@ class SecurityIntegrationTest {
 
     @Test
     void logoutFailsClosedWhenRefreshSessionDeleteFails() throws Exception {
-        String token = jwtService.generateAccessToken(UUID.randomUUID(), "test-user", 0);
+        UUID userId = UUID.randomUUID();
+        String token = jwtService.generateAccessToken(userId, "test-user", 0);
+        String refresh = jwtService.generateRefreshToken(userId, 0, "test-session");
         when(redis.delete(any(String.class))).thenThrow(new RedisConnectionFailureException("redis down"));
 
-        mockMvc.perform(post("/api/auth/logout").header("Authorization", "Bearer " + token))
+        mockMvc.perform(post("/api/auth/logout").header("Authorization", "Bearer " + token)
+                        .cookie(new jakarta.servlet.http.Cookie("__Host-refreshToken", refresh))
+                        .header("Origin", "http://localhost:3000"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.error").value("SERVICE_UNAVAILABLE"));
     }

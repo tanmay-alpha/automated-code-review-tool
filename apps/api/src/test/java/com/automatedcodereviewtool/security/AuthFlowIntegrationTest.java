@@ -22,6 +22,8 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -248,7 +250,7 @@ class AuthFlowIntegrationTest {
     void refreshWithRevokedGitHubGrantRequiresReauthentication() throws Exception {
         when(gitHubService.getCurrentUser(GITHUB_TOKEN)).thenThrow(
                 WebClientResponseException.create(401, "Unauthorized", null, null, null));
-        String refresh = jwtService.generateRefreshToken(user.getId(), 0);
+        String refresh = jwtService.generateRefreshToken(user.getId(), 0, "test-session");
 
         mockMvc.perform(post("/api/auth/refresh").cookie(refreshCookie(refresh)).header("Origin", APP))
                 .andExpect(status().isUnauthorized())
@@ -256,7 +258,7 @@ class AuthFlowIntegrationTest {
                 .andExpect(header().stringValues("Set-Cookie", hasItem(startsWith("__Host-accessToken=;"))))
                 .andExpect(header().stringValues("Set-Cookie", hasItem(startsWith("__Host-refreshToken=;"))));
 
-        verify(redis).delete("session:refresh:" + user.getId());
+        verify(redis).delete("session:refresh:" + user.getId() + ":test-session");
         verify(redis, never()).execute(any(RedisScript.class), anyList(), any(Object[].class));
     }
 
@@ -264,7 +266,7 @@ class AuthFlowIntegrationTest {
     void refreshSurvivesAGitHubOutage() throws Exception {
         when(gitHubService.getCurrentUser(GITHUB_TOKEN)).thenThrow(
                 WebClientResponseException.create(503, "Service Unavailable", null, null, null));
-        String refresh = jwtService.generateRefreshToken(user.getId(), 0);
+        String refresh = jwtService.generateRefreshToken(user.getId(), 0, "test-session");
 
         mockMvc.perform(post("/api/auth/refresh").cookie(refreshCookie(refresh)).header("Origin", APP))
                 .andExpect(status().isOk())
@@ -275,7 +277,7 @@ class AuthFlowIntegrationTest {
     void refreshWithUndecryptableGitHubTokenRequiresReauthentication() throws Exception {
         user.setAccessToken("not-a-ciphertext");
         userRepository.save(user);
-        String refresh = jwtService.generateRefreshToken(user.getId(), 0);
+        String refresh = jwtService.generateRefreshToken(user.getId(), 0, "test-session");
 
         mockMvc.perform(post("/api/auth/refresh").cookie(refreshCookie(refresh)).header("Origin", APP))
                 .andExpect(status().isUnauthorized())
@@ -286,11 +288,18 @@ class AuthFlowIntegrationTest {
     // --- sign out everywhere ------------------------------------------------
 
     @Test
+    @SuppressWarnings("unchecked")
     void logoutAllRevokesEveryOutstandingAccessAndRefreshToken() throws Exception {
         when(gitHubService.getCurrentUser(GITHUB_TOKEN)).thenReturn(new GitHubUserInfo(user.getGithubId(), "alice", null));
         String laptopAccess = jwtService.generateAccessToken(user.getId(), "alice", 0);
         String phoneAccess = jwtService.generateAccessToken(user.getId(), "alice", 0);
-        String phoneRefresh = jwtService.generateRefreshToken(user.getId(), 0);
+        String phoneRefresh = jwtService.generateRefreshToken(user.getId(), 0, "test-session");
+        String laptopSession = "session:refresh:" + user.getId() + ":laptop";
+        String phoneSession = "session:refresh:" + user.getId() + ":test-session";
+        Cursor<String> sessions = mock(Cursor.class);
+        when(sessions.hasNext()).thenReturn(true, true, false);
+        when(sessions.next()).thenReturn(laptopSession, phoneSession);
+        when(redis.scan(any(ScanOptions.class))).thenReturn(sessions);
 
         mockMvc.perform(get("/api/auth/me").cookie(accessCookie(phoneAccess))).andExpect(status().isOk());
 
@@ -300,6 +309,9 @@ class AuthFlowIntegrationTest {
 
         assertThat(userRepository.findById(user.getId()).orElseThrow().getTokenVersion()).isEqualTo(1);
         verify(securityEventLogger).logSessionRevocation(eq(user.getId()), eq("logout-all"));
+        // Every device's refresh session is removed from Redis, and the cursor is released.
+        verify(redis).delete(List.of(laptopSession, phoneSession));
+        verify(sessions).close();
         // The other device's tokens are dead even though nothing was blacklisted for them.
         mockMvc.perform(get("/api/auth/me").cookie(accessCookie(phoneAccess))).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + laptopAccess))
@@ -309,6 +321,54 @@ class AuthFlowIntegrationTest {
         // Tokens minted at the new version work.
         mockMvc.perform(get("/api/auth/me").cookie(accessCookie(jwtService.generateAccessToken(user.getId(), "alice", 1))))
                 .andExpect(status().isOk());
+    }
+
+    // --- per-device sessions --------------------------------------------------
+
+    @Test
+    void logoutEndsOnlyThisDevicesRefreshSession() throws Exception {
+        String access = jwtService.generateAccessToken(user.getId(), "alice", 0);
+        String refresh = jwtService.generateRefreshToken(user.getId(), 0, "laptop");
+
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(accessCookie(access), refreshCookie(refresh))
+                        .header("Origin", APP))
+                .andExpect(status().isNoContent());
+
+        verify(redis).delete("session:refresh:" + user.getId() + ":laptop");
+        verify(redis, never()).scan(any(ScanOptions.class));
+        // The user's token version is untouched, so other devices stay signed in.
+        assertThat(userRepository.findById(user.getId()).orElseThrow().getTokenVersion()).isZero();
+    }
+
+    @Test
+    void logoutNeverDeletesAnotherUsersSession() throws Exception {
+        String access = jwtService.generateAccessToken(user.getId(), "alice", 0);
+        String someoneElsesRefresh = jwtService.generateRefreshToken(java.util.UUID.randomUUID(), 0, "victim");
+
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(accessCookie(access), refreshCookie(someoneElsesRefresh))
+                        .header("Origin", APP))
+                .andExpect(status().isNoContent());
+
+        verify(redis, never()).delete(anyString());
+    }
+
+    @Test
+    void loginStartsAnIndependentSessionPerDevice() throws Exception {
+        when(gitHubService.exchangeCodeForToken("code")).thenReturn(new GitHubTokenResponse(GITHUB_TOKEN, "bearer", "repo"));
+        when(gitHubService.getCurrentUser(GITHUB_TOKEN)).thenReturn(new GitHubUserInfo(user.getGithubId(), "alice", null));
+
+        for (int device = 0; device < 2; device++) {
+            mockMvc.perform(get("/api/auth/callback").param("code", "code").param("state", "s")
+                            .cookie(stateCookie("s")))
+                    .andExpect(status().isFound());
+        }
+
+        org.mockito.ArgumentCaptor<String> keys = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(redis.opsForValue(), org.mockito.Mockito.times(2)).set(keys.capture(), anyString(), any(Duration.class));
+        assertThat(keys.getAllValues()).hasSize(2).doesNotHaveDuplicates()
+                .allMatch(k -> k.startsWith("session:refresh:" + user.getId() + ":"));
     }
 
     // --- secret exposure ----------------------------------------------------
@@ -329,7 +389,7 @@ class AuthFlowIntegrationTest {
 
     @Test
     void invalidTokenErrorsDoNotEchoTheToken() throws Exception {
-        String forged = jwtService.generateRefreshToken(user.getId(), 0) + "tampered";
+        String forged = jwtService.generateRefreshToken(user.getId(), 0, "test-session") + "tampered";
 
         mockMvc.perform(post("/api/auth/refresh").cookie(refreshCookie(forged)).header("Origin", APP))
                 .andExpect(status().isUnauthorized())

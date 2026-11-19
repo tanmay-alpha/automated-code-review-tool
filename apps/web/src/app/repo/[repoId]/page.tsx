@@ -254,15 +254,15 @@ function RepoDetailContent() {
               {/* Pagination */}
               <div className="mt-3 flex items-center justify-between text-sm">
                 <span className="text-muted-foreground">
-                  Page {prs.number + 1} of {Math.max(prs.totalPages, 1)} ·{" "}
-                  {prs.totalElements} PR{prs.totalElements === 1 ? "" : "s"}
+                  Page {prs.page.number + 1} of {Math.max(prs.page.totalPages, 1)} ·{" "}
+                  {prs.page.totalElements} PR{prs.page.totalElements === 1 ? "" : "s"}
                 </span>
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    disabled={prs.first}
+                    disabled={prs.page.number <= 0}
                   >
                     <ChevronLeft className="h-4 w-4" />
                     Prev
@@ -271,7 +271,7 @@ function RepoDetailContent() {
                     variant="outline"
                     size="sm"
                     onClick={() => setPage((p) => p + 1)}
-                    disabled={prs.last}
+                    disabled={prs.page.number + 1 >= prs.page.totalPages}
                   >
                     Next
                     <ChevronRight className="h-4 w-4" />

@@ -36,8 +36,9 @@ import java.util.concurrent.ConcurrentLinkedDeque;
  * <ol>
  *   <li>Skip when the request is not for {@code /api/scan/file}, or the
  *       bearer value is not an API key — the JWT filter handles those.</li>
- *   <li>Look up the key by its prefix ({@code cl_live_} + first 8 hex chars)
- *       and bcrypt-verify the full key.</li>
+ *   <li>Look up the key by its prefix ({@code cl_live_} + first 16 hex
+ *       chars, or 8 for keys created before V25) and bcrypt-verify the
+ *       full key; unknown and wrong keys cost the same single bcrypt.</li>
  *   <li>Apply a per-user limit of {@code app.ratelimit.api-key.requests-per-minute}
  *       (Redis key {@code ratelimit:apikey:{userId}}, 60-second window).</li>
  *   <li>On success: authenticate the request as the key's {@link User}
@@ -102,15 +103,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        // Extract the lookup prefix (literal + first 8 hex chars)
-        int prefixLen = ApiKeyService.KEY_PREFIX_LITERAL.length() + 8;
-        if (key.length() < prefixLen) {
-            unauthorized(response, "API key too short");
-            return;
-        }
-        String prefix = key.substring(0, prefixLen);
-
-        ApiKey stored = apiKeyService.findByPrefix(prefix);
+        ApiKey stored = apiKeyService.findByPresentedKey(key);
         if (!apiKeyService.verify(stored, key)) {
             unauthorized(response, "Invalid API key");
             return;

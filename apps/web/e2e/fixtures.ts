@@ -166,11 +166,7 @@ const PRS: PaginatedPRResponse<PullRequestSummary> = {
       createdAt: "2026-11-09T11:00:00Z",
     },
   ],
-  totalElements: 1,
-  totalPages: 1,
-  number: 0,
-  first: true,
-  last: true,
+  page: { size: 20, number: 0, totalElements: 1, totalPages: 1 },
 };
 
 function trend(days: number): QualityTrendResponse {

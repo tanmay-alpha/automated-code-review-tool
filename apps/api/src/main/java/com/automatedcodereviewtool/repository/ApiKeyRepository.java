@@ -20,5 +20,7 @@ public interface ApiKeyRepository extends JpaRepository<ApiKey, UUID> {
     @EntityGraph(attributePaths = "user")
     Optional<ApiKey> findByPrefix(String prefix);
 
+    boolean existsByPrefix(String prefix);
+
     List<ApiKey> findAllByUserIdAndRevokedFalseOrderByCreatedAtDesc(UUID userId);
 }

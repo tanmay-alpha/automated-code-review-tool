@@ -24,9 +24,9 @@ import java.util.UUID;
  * (or any other programmatic client).
  *
  * <p>We never store the full key in plaintext. Only the
- * <em>prefix</em> ({@code cl_live_} + first 8 hex chars) is kept
- * in cleartext for fast O(1) lookup; the remainder is bcrypt-hashed
- * and verified on each request via
+ * <em>prefix</em> ({@code cl_live_} + first 16 hex chars; keys created
+ * before V25 have 8) is kept in cleartext for fast O(1) lookup; the
+ * remainder is bcrypt-hashed and verified on each request via
  * {@link com.automatedcodereviewtool.security.ApiKeyAuthFilter}.</p>
  */
 @Entity
@@ -49,8 +49,8 @@ public class ApiKey {
     @Column(name = "label", nullable = false, length = 60)
     private String label;
 
-    /** First 16 characters of the key ({@code cl_live_} + 8 hex chars). */
-    @Column(name = "prefix", nullable = false, length = 16, unique = true)
+    /** {@code cl_live_} + 16 hex chars (24 characters); 8 hex chars for keys created before V25. */
+    @Column(name = "prefix", nullable = false, length = 24, unique = true)
     private String prefix;
 
     /** bcrypt hash of the full key. Never part of toString(). */

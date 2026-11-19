@@ -203,12 +203,13 @@ class ScanControllerTest {
     }
 
     @Test
-    void scanFile_returns400_whenMlWorkerRejects() throws Exception {
+    void scanFile_returns422_whenMlWorkerRejects() throws Exception {
         when(mlWorkerService.reviewFile(
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.isNull()))
-                .thenThrow(new IllegalArgumentException("not a real diff"));
+                .thenThrow(new com.automatedcodereviewtool.exception.InvalidDiffException(
+                        400, "ML worker rejected file: HTTP 400"));
 
         String body = """
                 {"content":"not a diff","language":"java"}
@@ -218,7 +219,28 @@ class ScanControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body)
                         .accept(MediaType.APPLICATION_JSON))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error").value("INVALID_DIFF"));
+    }
+
+    /** An IllegalArgumentException from inside the service is a server fault; its text never reaches the caller. */
+    @Test
+    void scanFile_returns500WithoutInternalMessage_onUnexpectedIllegalArgument() throws Exception {
+        when(mlWorkerService.reviewFile(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.isNull()))
+                .thenThrow(new IllegalArgumentException("internal detail jdbc:postgresql://db/secret"));
+
+        mockMvc.perform(post("/api/scan/file")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"content":"x = 1","language":"python"}
+                                """)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.error").value("INTERNAL_ERROR"))
+                .andExpect(jsonPath("$.message").value("An unexpected error occurred"));
     }
 
     // --- POST /api/scan/action ----------------------------------------------

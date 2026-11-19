@@ -31,14 +31,15 @@ export interface RepoResponse {
 
 // ---------- /api/repos/{id}/prs ----------
 
-/** The subset of the Spring Data page envelope the dashboard reads. */
+/** Spring Data's stable page DTO (`PageSerializationMode.VIA_DTO`). */
 export interface PaginatedPRResponse<T> {
   content: T[];
-  totalElements: number;
-  totalPages: number;
-  number: number; // zero-based page index
-  first: boolean;
-  last: boolean;
+  page: {
+    size: number;
+    number: number; // zero-based page index
+    totalElements: number;
+    totalPages: number;
+  };
 }
 
 /** One row of the PR list. */

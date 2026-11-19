@@ -20,6 +20,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpHeaders;
@@ -40,6 +42,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -56,9 +59,12 @@ import java.util.UUID;
  * {@code app.frontend-url}/?authError=&lt;code&gt; instead of rendering an
  * API error page in the user's browser.</p>
  *
- * <p>Refresh tokens rotate: Redis holds the single valid refresh token per
- * user ({@code session:refresh:<userId>}) and rotation is an atomic
- * compare-and-set; presenting any other token revokes the session. Refresh
+ * <p>Refresh tokens rotate per login session: each sign-in (one per device
+ * or browser) gets its own session ID ({@code sid} claim) and Redis holds the
+ * single valid refresh token for that session
+ * ({@code session:refresh:<userId>:<sid>}). Rotation is an atomic
+ * compare-and-set; presenting any other token for the session revokes it,
+ * without touching the user's other devices. Refresh
  * also requires the token's {@code ver} claim to match the user's token
  * version ({@code POST /logout-all} bumps it) and the stored GitHub grant to
  * still work. Login, refresh and logout fail closed when Redis is
@@ -70,6 +76,7 @@ import java.util.UUID;
 public class AuthController {
 
     private static final String REFRESH_SESSION_KEY_PREFIX = "session:refresh:";
+    private static final int SESSION_SCAN_BATCH = 100;
 
     /** Values of the {@code authError} query parameter on the frontend redirect. */
     static final String AUTH_ERROR_ACCESS_DENIED = "access_denied";
@@ -179,10 +186,12 @@ public class AuthController {
 
         User user = userService.findOrCreateFromGitHub(info, token.accessToken());
         String access = jwtService.generateAccessToken(user.getId(), user.getGithubUsername(), user.getTokenVersion());
-        String refresh = jwtService.generateRefreshToken(user.getId(), user.getTokenVersion());
+        String sessionId = UUID.randomUUID().toString();
+        String refresh = jwtService.generateRefreshToken(user.getId(), user.getTokenVersion(), sessionId);
 
         try {
-            redis.opsForValue().set(REFRESH_SESSION_KEY_PREFIX + user.getId(), refresh, Duration.ofSeconds(jwtConfig.getRefreshTokenExpiry()));
+            redis.opsForValue().set(refreshSessionKey(user.getId(), sessionId), refresh,
+                    Duration.ofSeconds(jwtConfig.getRefreshTokenExpiry()));
         } catch (DataAccessException e) {
             log.warn("Session store (Redis) unavailable during login: {}", e.getMessage());
             return authFailure(AUTH_ERROR_SESSION_UNAVAILABLE);
@@ -247,6 +256,11 @@ public class AuthController {
         } catch (IllegalArgumentException | NullPointerException ex) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid refresh token");
         }
+        String sessionId = JwtService.sessionId(claims);
+        if (sessionId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid refresh token");
+        }
+        String sessionKey = refreshSessionKey(userId, sessionId);
         User user = userService.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "unknown user"));
         if (!JwtService.isCurrentVersion(claims, user.getTokenVersion())) {
@@ -255,7 +269,7 @@ public class AuthController {
 
         if (gitHubAuthorizationVerifier.check(user) == GitHubAuthorizationVerifier.Status.REVOKED) {
             try {
-                redis.delete(REFRESH_SESSION_KEY_PREFIX + userId);
+                redis.delete(sessionKey);
             } catch (DataAccessException e) {
                 // The refresh token is rejected either way; the session key expires on its own.
                 log.warn("Could not delete refresh session after GitHub revocation: {}", e.getMessage());
@@ -271,11 +285,11 @@ public class AuthController {
         }
 
         String newAccess = jwtService.generateAccessToken(user.getId(), user.getGithubUsername(), user.getTokenVersion());
-        String newRefresh = jwtService.generateRefreshToken(user.getId(), user.getTokenVersion());
+        String newRefresh = jwtService.generateRefreshToken(user.getId(), user.getTokenVersion(), sessionId);
 
         boolean rotated;
         try {
-            rotated = rotateRefreshSession(redis, REFRESH_SESSION_KEY_PREFIX + userId, refreshToken,
+            rotated = rotateRefreshSession(redis, sessionKey, refreshToken,
                     newRefresh, Duration.ofSeconds(jwtConfig.getRefreshTokenExpiry()));
         } catch (DataAccessException e) {
             throw sessionStoreUnavailable(e);
@@ -312,6 +326,30 @@ public class AuthController {
         return Long.valueOf(1L).equals(result);
     }
 
+    static String refreshSessionKey(UUID userId, String sessionId) {
+        return REFRESH_SESSION_KEY_PREFIX + userId + ":" + sessionId;
+    }
+
+    /**
+     * Deletes every refresh session of the user (all devices). SCAN, not
+     * KEYS, so a large keyspace never blocks Redis.
+     */
+    private void deleteAllRefreshSessions(UUID userId) {
+        ScanOptions options = ScanOptions.scanOptions()
+                .match(REFRESH_SESSION_KEY_PREFIX + userId + ":*")
+                .count(SESSION_SCAN_BATCH)
+                .build();
+        List<String> keys = new ArrayList<>();
+        try (Cursor<String> cursor = redis.scan(options)) {
+            while (cursor.hasNext()) {
+                keys.add(cursor.next());
+            }
+        }
+        if (!keys.isEmpty()) {
+            redis.delete(keys);
+        }
+    }
+
     private static ResponseStatusException sessionStoreUnavailable(DataAccessException cause) {
         log.warn("Session store (Redis) unavailable: {}", cause.getMessage());
         return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
@@ -319,22 +357,27 @@ public class AuthController {
     }
 
     /**
-     * Blacklists the current access token and deletes the server-side
-     * refresh session, so neither cookie can be used again even if a copy
-     * survives in the browser. Fails closed: if Redis can't record the
-     * revocation the client gets 503 (cookies kept) and can retry, instead of
-     * a 204 that leaves both tokens usable.
+     * Blacklists the current access token and deletes this device's
+     * server-side refresh session (identified by the refresh cookie), so
+     * neither cookie can be used again even if a copy survives in the
+     * browser. Other devices stay signed in; see {@link #logoutAll}. Fails
+     * closed: if Redis can't record the revocation the client gets 503
+     * (cookies kept) and can retry, instead of a 204 that leaves both tokens
+     * usable.
      */
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(@AuthenticationPrincipal User user, HttpServletRequest request) {
         UUID userId = user.getId();
         String jti = currentAccessTokenJti(request);
+        String sessionKey = currentRefreshSessionKey(request, userId);
         try {
             if (jti != null && !jti.isBlank()) {
                 jwtBlacklistService.blacklistToken(jti, jwtConfig.getAccessTokenExpiry());
                 securityEventLogger.logTokenBlacklisting(jti, userId, "logout");
             }
-            redis.delete(REFRESH_SESSION_KEY_PREFIX + userId);
+            if (sessionKey != null) {
+                redis.delete(sessionKey);
+            }
         } catch (DataAccessException e) {
             throw sessionStoreUnavailable(e);
         }
@@ -346,16 +389,16 @@ public class AuthController {
      * which invalidates every access and refresh token issued to this user on
      * any device, then clears this browser's cookies. The database is the
      * authority, so this works even when Redis is down; deleting the Redis
-     * refresh session is only tidying up.
+     * refresh sessions is only tidying up.
      */
     @PostMapping("/logout-all")
     public ResponseEntity<Void> logoutAll(@AuthenticationPrincipal User user) {
         userService.revokeAllSessions(user.getId());
         securityEventLogger.logSessionRevocation(user.getId(), "logout-all");
         try {
-            redis.delete(REFRESH_SESSION_KEY_PREFIX + user.getId());
+            deleteAllRefreshSessions(user.getId());
         } catch (DataAccessException e) {
-            log.warn("Could not delete refresh session during logout-all: {}", e.getMessage());
+            log.warn("Could not delete refresh sessions during logout-all: {}", e.getMessage());
         }
         return clearedSession();
     }
@@ -376,6 +419,30 @@ public class AuthController {
         } catch (JwtException e) {
             // An invalid or expired token can't authenticate again; nothing to revoke.
             log.debug("Logout presented an unusable access token: {}", e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /**
+     * Redis key of the refresh session named by this request's refresh
+     * cookie, or {@code null} when there is no usable cookie for this user.
+     * An expired cookie needs no cleanup: its session key carried the same
+     * lifetime and has expired too.
+     */
+    private String currentRefreshSessionKey(HttpServletRequest request, UUID userId) {
+        String refreshToken = authCookies.read(request, AuthCookies.REFRESH_TOKEN);
+        if (refreshToken == null) {
+            return null;
+        }
+        try {
+            Claims claims = jwtService.validateToken(refreshToken);
+            String sessionId = JwtService.sessionId(claims);
+            if (sessionId == null || !userId.toString().equals(claims.getSubject())) {
+                return null;
+            }
+            return refreshSessionKey(userId, sessionId);
+        } catch (JwtException e) {
+            log.debug("Logout presented an unusable refresh token: {}", e.getClass().getSimpleName());
             return null;
         }
     }

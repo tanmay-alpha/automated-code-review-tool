@@ -31,7 +31,11 @@ import java.util.UUID;
  * blacklisted (logged out), whose user still exists and whose {@code ver}
  * claim matches the user's token version (not revoked by "sign out
  * everywhere") are accepted; anything else leaves the request anonymous. If the blacklist
- * cannot be checked (Redis down) the request gets 503.
+ * cannot be checked (Redis down) the request gets 503, except a read of
+ * {@code GET /api/diagnostics}: that endpoint is how an operator sees that
+ * Redis is down, it changes nothing and exposes only dependency status and
+ * the caller's own queue counts, so it is served on the remaining checks
+ * (signature, expiry, user exists, token version).
  */
 @Component
 public class JwtAuthFilter extends OncePerRequestFilter {
@@ -82,9 +86,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 try {
                     revoked = jwtBlacklistService.isBlacklisted(jti);
                 } catch (DataAccessException redisDown) {
-                    log.warn("Token revocation check unavailable: {}", redisDown.getMessage());
-                    writeServiceUnavailable(response);
-                    return;
+                    if (!isDiagnosticsRead(request)) {
+                        log.warn("Token revocation check unavailable: {}", redisDown.getMessage());
+                        writeServiceUnavailable(response);
+                        return;
+                    }
+                    log.warn("Token revocation check unavailable; serving diagnostics without it: {}",
+                            redisDown.getMessage());
+                    revoked = false;
                 }
                 if (revoked) {
                     SecurityContextHolder.clearContext();
@@ -120,6 +129,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         chain.doFilter(request, response);
+    }
+
+    static final String DIAGNOSTICS_PATH = "/api/diagnostics";
+
+    private static boolean isDiagnosticsRead(HttpServletRequest request) {
+        return "GET".equals(request.getMethod()) && DIAGNOSTICS_PATH.equals(request.getRequestURI());
     }
 
     /** Same JSON shape as {@code GlobalExceptionHandler}. */

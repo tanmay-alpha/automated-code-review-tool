@@ -129,7 +129,8 @@ def access_jwt(secret, user_id, login, token_version=0):
     except ValueError:
         key = secret.encode()
     issued = int(time.time())
-    claims = {"sub": str(user_id), "type": "access", "username": login, "ver": token_version,
+    claims = {"iss": "automated-code-review-tool", "aud": ["automated-code-review-tool-api"],
+              "sub": str(user_id), "type": "access", "username": login, "ver": token_version,
               "jti": str(uuid.uuid4()), "iat": issued, "exp": issued + 900}
     parts = [b64url(json.dumps({"alg": "HS256"}, separators=(",", ":")).encode()),
              b64url(json.dumps(claims, separators=(",", ":")).encode())]

@@ -56,11 +56,6 @@ public class GlobalExceptionHandler {
         return body(HttpStatus.FORBIDDEN, "FORBIDDEN", ex.getMessage());
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, Object>> handleIllegalArgument(IllegalArgumentException ex) {
-        return body(HttpStatus.BAD_REQUEST, "BAD_REQUEST", ex.getMessage());
-    }
-
     @ExceptionHandler(InvalidRequestException.class)
     public ResponseEntity<Map<String, Object>> handleInvalidRequest(InvalidRequestException ex) {
         return body(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", ex.getMessage());

@@ -162,7 +162,7 @@ class LocalWebSecurityTest {
         when(githubService.getCurrentUser("gh-token")).thenReturn(info);
         when(userService.findOrCreateFromGitHub(info, "gh-token")).thenReturn(user);
         when(jwtService.generateAccessToken(user.getId(), "alice", 0)).thenReturn("access-jwt");
-        when(jwtService.generateRefreshToken(user.getId(), 0)).thenReturn("refresh-jwt");
+        when(jwtService.generateRefreshToken(user.getId(), 0, "test-session")).thenReturn("refresh-jwt");
 
         // Build a request that carries the oauth_state cookie so CSRF check passes.
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/auth/github/callback");

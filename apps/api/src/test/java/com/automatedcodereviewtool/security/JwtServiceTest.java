@@ -76,7 +76,7 @@ class JwtServiceTest {
     void testRefreshTokenDifferentFromAccessToken() {
         UUID userId = UUID.randomUUID();
         String access = jwtService.generateAccessToken(userId, "u", 0);
-        String refresh = jwtService.generateRefreshToken(userId, 0);
+        String refresh = jwtService.generateRefreshToken(userId, 0, "test-session");
 
         assertThat(access).isNotEqualTo(refresh);
 
@@ -93,7 +93,7 @@ class JwtServiceTest {
     void tokensCarryTheUserTokenVersion() {
         UUID userId = UUID.randomUUID();
         Claims access = jwtService.validateToken(jwtService.generateAccessToken(userId, "u", 3));
-        Claims refresh = jwtService.validateToken(jwtService.generateRefreshToken(userId, 3));
+        Claims refresh = jwtService.validateToken(jwtService.generateRefreshToken(userId, 3, "test-session"));
 
         assertThat(JwtService.isCurrentVersion(access, 3)).isTrue();
         assertThat(JwtService.isCurrentVersion(refresh, 3)).isTrue();
@@ -108,5 +108,48 @@ class JwtServiceTest {
 
         assertThat(JwtService.isCurrentVersion(legacy, 0)).isTrue();
         assertThat(JwtService.isCurrentVersion(legacy, 1)).isFalse();
+    }
+
+    @Test
+    void refreshTokensKeepTheirSessionIdAcrossRotation() {
+        UUID userId = UUID.randomUUID();
+        Claims first = jwtService.validateToken(jwtService.generateRefreshToken(userId, 0, "laptop"));
+        Claims rotated = jwtService.validateToken(
+                jwtService.generateRefreshToken(userId, 0, JwtService.sessionId(first)));
+
+        assertThat(JwtService.sessionId(rotated)).isEqualTo("laptop");
+        assertThat(rotated.get(JwtService.CLAIM_JTI)).isNotEqualTo(first.get(JwtService.CLAIM_JTI));
+        assertThat(JwtService.sessionId(jwtService.validateToken(jwtService.generateAccessToken(userId, "u", 0))))
+                .isNull();
+    }
+
+    @Test
+    void tokensCarryIssuerAndAudience() {
+        Claims claims = jwtService.validateToken(jwtService.generateAccessToken(UUID.randomUUID(), "u", 0));
+
+        assertThat(claims.getIssuer()).isEqualTo(JwtService.ISSUER);
+        assertThat(claims.getAudience()).containsExactly(JwtService.AUDIENCE);
+    }
+
+    /** Same key, but not minted as a session token for this API: rejected. */
+    @Test
+    void tokensWithMissingOrForeignIssuerOrAudienceAreRejected() {
+        javax.crypto.SecretKey key = io.jsonwebtoken.security.Keys.hmacShaKeyFor(Base64.getDecoder().decode(TEST_SECRET));
+        java.util.Date exp = new java.util.Date(System.currentTimeMillis() + 60_000);
+        String noIssuerOrAudience = io.jsonwebtoken.Jwts.builder()
+                .subject(UUID.randomUUID().toString()).claim(JwtService.CLAIM_TYPE, JwtService.TYPE_ACCESS)
+                .expiration(exp).signWith(key).compact();
+        String foreignAudience = io.jsonwebtoken.Jwts.builder()
+                .issuer(JwtService.ISSUER).audience().add("some-other-service").and()
+                .subject(UUID.randomUUID().toString()).claim(JwtService.CLAIM_TYPE, JwtService.TYPE_ACCESS)
+                .expiration(exp).signWith(key).compact();
+        String foreignIssuer = io.jsonwebtoken.Jwts.builder()
+                .issuer("someone-else").audience().add(JwtService.AUDIENCE).and()
+                .subject(UUID.randomUUID().toString()).claim(JwtService.CLAIM_TYPE, JwtService.TYPE_ACCESS)
+                .expiration(exp).signWith(key).compact();
+
+        for (String token : new String[]{noIssuerOrAudience, foreignAudience, foreignIssuer}) {
+            assertThatThrownBy(() -> jwtService.validateToken(token)).isInstanceOf(JwtException.class);
+        }
     }
 }

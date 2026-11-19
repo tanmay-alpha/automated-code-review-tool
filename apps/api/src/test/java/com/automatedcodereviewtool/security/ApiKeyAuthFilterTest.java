@@ -44,8 +44,8 @@ class ApiKeyAuthFilterTest {
     private ValueOperations<String, String> valueOps;
     private ApiKeyAuthFilter filter;
 
-    private static final String PREFIX = "cl_live_abcd1234";
-    private static final String FULL_KEY = PREFIX + "0".repeat(24); // 32 hex chars after literal
+    private static final String PREFIX = "cl_live_abcd1234abcd1234";
+    private static final String FULL_KEY = PREFIX + "0".repeat(16); // 32 hex chars after literal
 
     @BeforeEach
     void setUp() {
@@ -76,7 +76,7 @@ class ApiKeyAuthFilterTest {
 
         assertThat(downstream.get()).isEqualTo("hit");
         // No auth attempt made
-        verify(apiKeyService, never()).findByPrefix(anyString());
+        verify(apiKeyService, never()).findByPresentedKey(anyString());
     }
 
     // ---- pass-through (no key header → JWT filter takes over) -----------
@@ -123,7 +123,7 @@ class ApiKeyAuthFilterTest {
 
     @Test
     void scanFile_withUnknownKeyPrefix_returns401() throws Exception {
-        when(apiKeyService.findByPrefix(anyString())).thenReturn(null);
+        when(apiKeyService.findByPresentedKey(anyString())).thenReturn(null);
 
         MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/scan/file");
         req.addHeader("Authorization", "Bearer " + FULL_KEY);
@@ -139,7 +139,7 @@ class ApiKeyAuthFilterTest {
     @Test
     void scanFile_withRevokedKey_returns401() throws Exception {
         ApiKey stored = newKey(true);
-        when(apiKeyService.findByPrefix(PREFIX)).thenReturn(stored);
+        when(apiKeyService.findByPresentedKey(FULL_KEY)).thenReturn(stored);
         when(apiKeyService.verify(stored, FULL_KEY)).thenReturn(false);
 
         MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/scan/file");
@@ -171,7 +171,7 @@ class ApiKeyAuthFilterTest {
         User user = User.builder().id(UUID.randomUUID()).githubUsername("alice").build();
         ApiKey stored = newKey(false);
         stored.setUser(user);
-        when(apiKeyService.findByPrefix(PREFIX)).thenReturn(stored);
+        when(apiKeyService.findByPresentedKey(FULL_KEY)).thenReturn(stored);
         when(apiKeyService.verify(stored, FULL_KEY)).thenReturn(true);
         when(valueOps.increment(anyString())).thenReturn(61L);
 
@@ -191,7 +191,7 @@ class ApiKeyAuthFilterTest {
         User user = User.builder().id(UUID.randomUUID()).githubUsername("alice").build();
         ApiKey stored = newKey(false);
         stored.setUser(user);
-        when(apiKeyService.findByPrefix(PREFIX)).thenReturn(stored);
+        when(apiKeyService.findByPresentedKey(FULL_KEY)).thenReturn(stored);
         when(apiKeyService.verify(stored, FULL_KEY)).thenReturn(true);
         when(valueOps.increment(anyString())).thenReturn(1L);
 

@@ -41,9 +41,10 @@ export function ConnectRepoModal({
     e.preventDefault();
     setError(null);
 
-    // Basic shape check — Spring Boot enforces the same regex server-side
-    // via @Pattern("^[\\w.-]+/[\\w.-]+$").
-    if (!/^[\w.-]+\/[\w.-]+$/.test(fullName.trim())) {
+    // Same rule the API enforces (ConnectRepoRequest @Pattern): GitHub owners
+    // are letters, digits and hyphens; repo names may add "." and "_" but
+    // cannot be "." or "..".
+    if (!/^[A-Za-z0-9-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/.test(fullName.trim())) {
       setError("Repository must be in 'owner/repo' format.");
       return;
     }

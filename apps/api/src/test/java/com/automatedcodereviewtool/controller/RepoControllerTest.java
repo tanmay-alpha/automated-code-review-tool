@@ -184,7 +184,7 @@ class RepoControllerTest {
 
     @Test
     void connect_rejectsDotPathSegmentsBeforeCallingGitHub() throws Exception {
-        for (String fullName : new String[]{"../repo", "./repo", "alice/..", "alice/."}) {
+        for (String fullName : new String[]{"../repo", "./repo", "alice/..", "alice/.", "my_org/repo", "alice/re po"}) {
             mockMvc.perform(connectRepo(objectMapper.writeValueAsString(Map.of("fullName", fullName))))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error").value("VALIDATION_FAILED"));
@@ -362,7 +362,9 @@ class RepoControllerTest {
 
         String json = mockMvc.perform(auth(get("/api/repos/{id}/prs", repo.getId())))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.page.totalElements").value(1))
+                .andExpect(jsonPath("$.page.number").value(0))
+                .andExpect(jsonPath("$.pageable").doesNotExist())
                 .andExpect(jsonPath("$.content[0].githubPrNumber").value(42))
                 .andExpect(jsonPath("$.content[0].qualityScore").value(91.5))
                 .andExpect(jsonPath("$.content[0].repo").doesNotExist())
