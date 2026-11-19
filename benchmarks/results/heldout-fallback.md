@@ -1,31 +1,32 @@
 # Benchmark: heldout / fallback
 
-8 PRs, 16 supported expected findings, 5 unsupported defects, 13 labeled negatives. Match tolerance: ±3 lines.
+9 PRs, 17 supported expected findings, 5 unsupported defects, 15 labeled negatives. Match tolerance: ±3 lines.
 
 | Metric | Value |
 | --- | --- |
-| Precision | 0.933 |
-| Recall (supported) | 0.875 |
-| F1 | 0.903 |
-| TP / FP / FN | 14 / 1 / 2 |
-| False positives per PR | 0.125 |
+| Precision | 0.938 |
+| Recall (supported) | 0.882 |
+| F1 | 0.909 |
+| TP / FP / FN | 15 / 1 / 2 |
+| False positives per PR | 0.111 |
 | FPs on labeled decoys | 1 |
-| Severity accuracy (matched) | 0.929 |
+| Severity accuracy (matched) | 0.933 |
 | Line localization accuracy | 1.000 |
 | Hunk localization accuracy | 1.000 |
 | Near misses (right hunk, wrong lines) | 0 |
-| Coverage of all labeled defects | 0.667 |
+| Coverage of all labeled defects | 0.682 |
 | Unsupported defects (never counted) | 5 |
-| Unsupported-file rate | 0.333 |
+| Unsupported-file rate | 0.267 |
 | Findings with all guidance fields | 1.000 |
-| Latency p50 / p95 (ms) | 0.469 / 0.671 |
-| Peak Python heap (KiB) | 19.400 |
+| Latency p50 / p95 (ms) | 4.173 / 9.771 |
+| Peak Python heap (KiB) | 57.500 |
 
 ## Confusion by anti-pattern
 
 | antiPattern | TP | FP | FN | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `MAINTAINABILITY_COMMENTED_CODE` | 1 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+| `MAINTAINABILITY_DUPLICATE_CODE` | 1 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | `MAINTAINABILITY_PRINT_STATEMENT` | 1 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | `PERFORMANCE_N_PLUS_ONE` | 1 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | `PERFORMANCE_QUADRATIC_LOOP` | 1 | 0 | 0 | 1.000 | 1.000 | 1.000 |
@@ -40,7 +41,7 @@
 
 | Category | TP | FP | FN | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
-| MAINTAINABILITY | 2 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+| MAINTAINABILITY | 3 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | PERFORMANCE | 2 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | READABILITY | 1 | 0 | 1 | 1.000 | 0.500 | 0.667 |
 | RELIABILITY | 4 | 0 | 0 | 1.000 | 1.000 | 1.000 |
@@ -58,6 +59,7 @@
 | heldout-06-mixed-unsupported-files | 1 | 0 | 1 | 0 | 0 |
 | heldout-07-java-report-dao | 1 | 2 | 1 | 0 | 0 |
 | heldout-08-py-tests-only | 0 | 0 | 0 | 0 | 0 |
+| heldout-09-ts-paged-sync-jobs | 1 | 0 | 1 | 0 | 0 |
 
 ## Errors
 

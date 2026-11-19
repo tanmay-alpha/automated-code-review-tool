@@ -1,9 +1,11 @@
-"""Deterministic, hunk-localized fallback detector.
+"""Deterministic, localized fallback detector.
 
 Rules run on Python, JavaScript, TypeScript and Java hunks. Each hunk's
 new-side lines (added and context) are lexed in order so a rule that looks
 for a call ignores the same text inside comments and string literals, while
-only added lines can produce a finding.
+only added lines can produce a finding. Every rule but one is hunk-local; the
+duplicate-code rule (:mod:`app.duplicate_code`) compares the added lines of
+all reviewed hunks in the request.
 """
 
 from __future__ import annotations
@@ -12,14 +14,16 @@ import re
 from dataclasses import dataclass
 
 from app.code_lexer import INTERPOLATION, LexedLine, LineLexer
+from app.config import settings
 from app.diff_parser import DiffLine, FileHunk, code_hunks, detect_language
+from app.duplicate_code import CloneThresholds, ReviewedHunk, find_duplicate_blocks
 from app.finding_guidance import evidence_from_line, guidance_for, validate_guidance
 from app.model import compute_quality_score
 from app.schemas import Finding, ReviewResponse
 from app.secret_redaction import REDACTED, is_provider_credential
 from app.taxonomy import AntiPattern, Taxonomy, load_taxonomy
 
-RULE_ENGINE_VERSION = "rule-baseline-v2"
+RULE_ENGINE_VERSION = "rule-baseline-v3"
 # The languages the rules were written and benchmarked for. Other code
 # languages are still parsed (and seen by a model) but not rule-scanned.
 RULE_LANGUAGES = frozenset({"python", "javascript", "typescript", "java"})
@@ -147,6 +151,7 @@ _CONFIDENCE: dict[str, float] = {
     "READABILITY_LONG_METHOD": 0.40,
     "MAINTAINABILITY_PRINT_STATEMENT": 0.65,
     "MAINTAINABILITY_COMMENTED_CODE": 0.60,
+    "MAINTAINABILITY_DUPLICATE_CODE": 0.55,
 }
 
 
@@ -309,8 +314,7 @@ def _new_side_lines(hunk: FileHunk) -> list[_Line]:
     ]
 
 
-def _scan_hunk(hunk: FileHunk) -> list[RuleHit]:
-    lines = _new_side_lines(hunk)
+def _scan_hunk(hunk: FileHunk, lines: list[_Line]) -> list[RuleHit]:
     test_file = _is_test_path(hunk.file_path)
     hits: list[RuleHit] = []
 
@@ -347,7 +351,9 @@ def _scan_hunk(hunk: FileHunk) -> list[RuleHit]:
     for index, line in enumerate(added):
         if not _LOOP_RE.match(line.lexed.code):
             continue
-        for nested in added[index + 1 :]:
+        # Index, not slice: a copy per loop line made long runs of loops quadratic.
+        for nested_index in range(index + 1, len(added)):
+            nested = added[nested_index]
             if not nested.text.strip():
                 continue
             if nested.indent <= line.indent:
@@ -413,6 +419,33 @@ def reviewable_hunks(diff: str) -> list[FileHunk]:
     return [hunk for hunk in code_hunks(diff) if hunk.language in RULE_LANGUAGES]
 
 
+def _duplicate_hits(hunks: list[FileHunk], lines: list[list[_Line]]) -> dict[int, list[RuleHit]]:
+    """Clones among the request's added lines, keyed by the later copy's hunk.
+
+    Test files are left out: repeated arrange/act/assert setup is idiomatic.
+    """
+    reviewed = [
+        (index, ReviewedHunk(hunk.file_path, hunk.language, hunk_lines))
+        for index, (hunk, hunk_lines) in enumerate(zip(hunks, lines))
+        if not _is_test_path(hunk.file_path)
+    ]
+    thresholds = CloneThresholds(
+        min_statements=settings.DUPLICATE_MIN_STATEMENTS,
+        min_tokens=settings.DUPLICATE_MIN_TOKENS,
+    )
+    hits: dict[int, list[RuleHit]] = {}
+    for block in find_duplicate_blocks([hunk for _, hunk in reviewed], thresholds):
+        hunk_index, hunk = reviewed[block.hunk_index]
+        evidence = (
+            f"{hunk.file_path}:{block.line_start}-{block.line_end} duplicates "
+            f"{block.original_file}:{block.original_start}-{block.original_end}: {block.first_line}"
+        )
+        hits.setdefault(hunk_index, []).append(
+            RuleHit("MAINTAINABILITY_DUPLICATE_CODE", block.line_start, block.line_end, evidence)
+        )
+    return hits
+
+
 def fallback_findings(
     diff: str,
     *,
@@ -428,10 +461,12 @@ def fallback_findings(
         hunks = [file_hunk] if file_hunk is not None else []
     else:
         hunks = reviewable_hunks(diff)
+    lines = [_new_side_lines(hunk) for hunk in hunks]
+    duplicates = _duplicate_hits(hunks, lines)
     findings: list[Finding] = []
 
-    for hunk in hunks:
-        for hit in _scan_hunk(hunk):
+    for index, hunk in enumerate(hunks):
+        for hit in [*_scan_hunk(hunk, lines[index]), *duplicates.get(index, [])]:
             anti_pattern = metadata[hit.anti_pattern_id]
             guidance = guidance_for(hit.anti_pattern_id)
             findings.append(

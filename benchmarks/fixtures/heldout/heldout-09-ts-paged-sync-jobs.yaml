@@ -1,0 +1,18 @@
+id: heldout-09-ts-paged-sync-jobs
+title: 'TypeScript sync jobs: paged fetch loop copied into a second job with a small edit; repeated interface fields'
+provenance: Synthetic. Hand-written for this benchmark; not copied from any repository or prior benchmark.
+expected:
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: src/jobs/syncPrices.ts
+  lines: [8, 31]
+  severity: minor
+  note: syncPrices copies the paged fetch loop of syncInventory (src/jobs/syncInventory.ts:8-30) with renamed types and one added filter line.
+negatives:
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: src/jobs/syncInventory.ts
+  lines: [1, 31]
+  reason: First occurrence; the finding belongs on the later copy.
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: src/jobs/types.ts
+  lines: [1, 21]
+  reason: Interface field declarations repeat by design.

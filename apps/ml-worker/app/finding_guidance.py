@@ -3,7 +3,8 @@
 ``explanation`` says why the anti-pattern matters, ``remediation`` how to fix
 it, and ``caveat`` when the detector's verdict may not apply. Rule caveats
 describe the heuristic's blind spots; model findings share one caveat because
-the classifier scores a whole hunk. ``evidence`` is the triggering added line,
+the classifier scores a whole hunk. ``evidence`` is the triggering added line
+(for duplicate code: both locations and the copy's first line),
 secret-redacted and bounded, so a reviewer can judge the finding without
 opening the diff.
 """
@@ -174,7 +175,11 @@ GUIDANCE: dict[str, Guidance] = {
         remediation=(
             "Extract the shared logic into one helper and call it from each place."
         ),
-        rule_caveat=None,
+        rule_caveat=(
+            "Only added lines in this request are compared, allowing consistent renames "
+            "and changed literals; by default a copy needs six statements and 40 tokens. "
+            "Similar existing code, test files, imports and accessors are not checked."
+        ),
     ),
     "MAINTAINABILITY_COMMENTED_CODE": Guidance(
         explanation=(

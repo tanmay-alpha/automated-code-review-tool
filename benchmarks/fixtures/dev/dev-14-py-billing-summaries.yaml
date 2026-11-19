@@ -1,0 +1,30 @@
+id: dev-14-py-billing-summaries
+title: 'Python billing: refund summary copied from the invoice summary with renamed names; constructor, import and comment decoys'
+provenance: Synthetic. Hand-written for this benchmark; not copied from any repository or prior benchmark.
+expected:
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: app/billing/refunds.py
+  lines: [28, 38]
+  severity: minor
+  note: summarize_refunds repeats summarize_invoices (app/billing/invoices.py:28-38) with invoice renamed to refund.
+negatives:
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: app/billing/invoices.py
+  lines: [9, 38]
+  reason: First occurrence; the finding belongs on the later copy.
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: app/billing/refunds.py
+  lines: [1, 6]
+  reason: Import block and module logger repeat by convention.
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: app/billing/refunds.py
+  lines: [9, 16]
+  reason: Constructor field assignments are boilerplate.
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: app/billing/refunds.py
+  lines: [19, 22]
+  reason: Four-line guard-and-load repeat is below any useful extraction threshold.
+- antiPattern: MAINTAINABILITY_COMMENTED_CODE
+  file: app/billing/refunds.py
+  lines: [25, 27]
+  reason: Prose comment repeated from invoices.py, not code.

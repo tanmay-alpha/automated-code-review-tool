@@ -33,8 +33,9 @@ on a hand-computed synthetic case, rejects malformed ground truth, and asserts
 that a fresh run reproduces the committed `benchmarks/results/*-fallback.json`
 exactly (latency excluded). The numbers below are copied from those files.
 
-The "before" numbers come from `benchmarks/results/baseline/`, produced by the
-same harness at commit `1fd27d0`, whose rules are those of `main` (`821a418`).
+The `main` → `rule-baseline-v2` history table below takes its "before"
+numbers from `benchmarks/results/baseline/`, produced by the same harness at
+commit `1fd27d0` (21 fixtures), whose rules are those of `main` (`821a418`).
 To regenerate them, check out that commit and run the command above with
 `--out benchmarks/results/baseline`.
 
@@ -81,7 +82,7 @@ negatives:
   range. It walks the diff with its own parser, so a defect in the worker's
   parser cannot hide itself.
 
-**Provenance.** All 21 fixtures are synthetic code written for this
+**Provenance.** All 24 fixtures are synthetic code written for this
 benchmark, not taken from any repository or existing dataset. Diffs were
 generated from hand-written before/after files with Python's `difflib`
 (3 context lines); one fixture uses a hand-written git C-quoted path header.
@@ -101,6 +102,7 @@ follows the labeling policy below.
 | `RELIABILITY_MISSING_TIMEOUT` | An outbound HTTP call or client with no timeout. | Calls with an explicit timeout or abort signal. |
 | `READABILITY_MAGIC_NUMBER` | An unnamed literal >= 10 in production logic. | Named constants, HTTP status codes, literals in strings, comments and tests. |
 | `READABILITY_LONG_METHOD` | A statement over 200 characters. | A line whose length is one string literal (a URL constant). |
+| `MAINTAINABILITY_DUPLICATE_CODE` | A block of logic (about six or more statements) that repeats another added block in the same PR, possibly with renamed identifiers or changed literals. Labeled on the later copy in diff order. | The first occurrence; imports, field declarations, accessors, constructor assignments, literal data, short repeats, comments and repeated test setup. |
 | `MAINTAINABILITY_COMMENTED_CODE` | Three or more commented-out statements. | Prose comments. |
 | `MAINTAINABILITY_PRINT_STATEMENT` | `print`/`console.log` left in production code. | Comments, strings, tests, a CLI's deliberate output. |
 
@@ -108,16 +110,22 @@ follows the labeling policy below.
 
 | Split | PRs | Supported findings | Unsupported defects | Negatives | Use |
 | --- | --- | --- | --- | --- | --- |
-| `dev` | 13 | 24 | 7 | 33 | May be used to tune rules. |
-| `heldout` | 8 | 16 | 5 | 13 | Never used for tuning. |
+| `dev` | 15 | 26 | 7 | 43 | May be used to tune rules. |
+| `heldout` | 9 | 17 | 5 | 15 | Never used for tuning. |
 
-Both splits were written and committed (`1fd27d0`) before any rule changed.
-During rule work only the dev report was read; for held-out only the overall
-line was printed for the baseline, and its per-PR errors were first read after
-the rules were frozen and committed (`37e3e14`). The held-out errors listed
-below were deliberately left unfixed. A rule change made in response to a
-held-out case must move that case to `dev` and replace it with a new
-held-out case.
+The first 21 fixtures were written and committed (`1fd27d0`) before any rule
+changed. During rule work only the dev report was read; for held-out only the
+overall line was printed for the baseline, and its per-PR errors were first
+read after the rules were frozen and committed (`37e3e14`). The held-out
+errors listed below were deliberately left unfixed. A rule change made in
+response to a held-out case must move that case to `dev` and replace it with
+a new held-out case.
+
+The duplicate-code fixtures (`dev-14`, `dev-15`, `heldout-09`) were written
+before the duplicate-code detector existed and were scored by the v2 engine
+for the "v2" columns below. The detector was then built against the dev
+fixtures and unit tests only; `heldout-09` was scored by it once, after it was
+frozen, and was not tuned against afterwards.
 
 ### Metrics
 
@@ -144,9 +152,65 @@ range widened by ±3 lines; pairs are assigned greedily, closest first.
 
 ## Results
 
-Rule engine (`fallback`), tolerance ±3 lines. "Before" is `main`'s rules
-(`benchmarks/results/baseline/`); "after" is this branch
+Rule engine (`fallback`), tolerance ±3 lines, all 24 fixtures. "v2" is
+`rule-baseline-v2`, the rules before the duplicate-code detector, run on the
+same fixtures (not committed; reproduce by running the harness with the
+previous `fallback_scanner.py`); "v3" is the current engine
 (`benchmarks/results/`).
+
+| Metric | Dev v2 | Dev v3 | Held-out v2 | Held-out v3 |
+| --- | --- | --- | --- | --- |
+| Precision | 0.960 | 0.963 | 0.933 | 0.938 |
+| Recall (supported) | 0.923 | 1.000 | 0.824 | 0.882 |
+| F1 | 0.941 | 0.981 | 0.875 | 0.909 |
+| TP / FP / FN | 24 / 1 / 2 | 26 / 1 / 0 | 14 / 1 / 3 | 15 / 1 / 2 |
+| False positives per PR | 0.067 | 0.067 | 0.111 | 0.111 |
+| FPs on labeled decoys | 1 | 1 | 1 | 1 |
+| PRs fully detected / with supported findings | 12 / 14 | 14 / 14 | 5 / 8 | 6 / 8 |
+| Severity accuracy (matched) | 0.917 | 0.923 | 0.929 | 0.933 |
+| Line / hunk localization accuracy | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 |
+| Coverage of all labeled defects | 0.727 | 0.788 | 0.636 | 0.682 |
+| Unsupported defects (never counted) | 7 | 7 | 5 | 5 |
+| Unsupported-file rate | 0.242 (8/33) | 0.242 (8/33) | 0.267 (4/15) | 0.267 (4/15) |
+| Findings with all guidance fields | 1.000 | 1.000 | 1.000 | 1.000 |
+| Latency p50 / p95 (ms) | n/a | 0.939 / 3.593 | n/a | 4.173 / 9.771 |
+| Peak Python heap (KiB) | 61.5 | 97.5 | 29.1 | 57.5 |
+
+The v2 latency run happened on a heavily loaded host and is not comparable,
+so it is not reported; the v3 latencies are also noisier than the history
+table below for the same reason. The heap increase is the clone detector's
+per-request window index.
+
+### Confusion by antiPattern (TP / FP / FN)
+
+| antiPattern | Dev v2 | Dev v3 | Held-out v2 | Held-out v3 |
+| --- | --- | --- | --- | --- |
+| `SECURITY_HARDCODED_SECRET` | 2 / 0 / 0 | 2 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| `SECURITY_SQL_INJECTION` | 4 / 0 / 0 | 4 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| `SECURITY_WEAK_CRYPTO` | 2 / 1 / 0 | 2 / 1 / 0 | 2 / 1 / 1 | 2 / 1 / 1 |
+| `PERFORMANCE_N_PLUS_ONE` | 3 / 0 / 0 | 3 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| `PERFORMANCE_QUADRATIC_LOOP` | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| `RELIABILITY_BROAD_EXCEPTION` | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| `RELIABILITY_MISSING_TIMEOUT` | 4 / 0 / 0 | 4 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| `READABILITY_MAGIC_NUMBER` | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 1 | 1 / 0 / 1 |
+| `READABILITY_LONG_METHOD` | 1 / 0 / 0 | 1 / 0 / 0 | — | — |
+| `MAINTAINABILITY_DUPLICATE_CODE` | 0 / 0 / 2 | 2 / 0 / 0 | 0 / 0 / 1 | 1 / 0 / 0 |
+| `MAINTAINABILITY_COMMENTED_CODE` | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| `MAINTAINABILITY_PRINT_STATEMENT` | 2 / 0 / 0 | 2 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+
+No prediction landed on a labeled line with a different antiPattern (the
+wrong-label table in each report is empty). The new fixtures raised no
+finding from any other rule, and none of their 12 decoys was reported: 11
+duplicate-code negatives (first occurrences, an import block, constructor
+assignments, bean fields and accessors, interface fields, repeated test
+setup, two short repeats) and a repeated prose comment labeled for
+commented-out code.
+
+### History: `main` → `rule-baseline-v2` (21 fixtures)
+
+The previous rule change, measured on the 21 fixtures that existed then
+(13 dev, 8 held-out). "Before" is `main`'s rules
+(`benchmarks/results/baseline/`); "after" is `rule-baseline-v2` at `37e3e14`.
 
 | Metric | Dev before | Dev after | Held-out before | Held-out after |
 | --- | --- | --- | --- | --- |
@@ -175,7 +239,7 @@ The unsupported-file rate did not fall: the quoted-path fix makes the
 non-ASCII Python file reviewable, while restricting rules to the documented
 languages stops Go (dev) and Rust (held-out) files from being rule-scanned.
 
-### Confusion by antiPattern (TP / FP / FN)
+#### Confusion by antiPattern, `main` → v2 (TP / FP / FN)
 
 | antiPattern | Dev before | Dev after | Held-out before | Held-out after |
 | --- | --- | --- | --- | --- |
@@ -191,10 +255,9 @@ languages stops Go (dev) and Rust (held-out) files from being rule-scanned.
 | `MAINTAINABILITY_COMMENTED_CODE` | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | `MAINTAINABILITY_PRINT_STATEMENT` | 1 / 5 / 1 | 2 / 0 / 0 | 1 / 2 / 0 | 1 / 0 / 0 |
 
-No prediction landed on a labeled line with a different antiPattern (the
-wrong-label table in each report is empty).
+Here too, no prediction landed on a labeled line with a different antiPattern.
 
-### Remaining errors after the change
+### Remaining errors (v3)
 
 | Split | Error | Why |
 | --- | --- | --- |
@@ -203,10 +266,47 @@ wrong-label table in each report is empty).
 | held-out | FN `SECURITY_WEAK_CRYPTO` on `Math.random()` for a reset token | No rule for insecure randomness. |
 | held-out | FN `READABILITY_MAGIC_NUMBER` on `join(timeout=15)` | The rule only flags literals >= 20; the labeling policy says >= 10. |
 
+`heldout-09` matches, but only partly localized: the detector reports
+`syncPrices.ts:8-24` against the labeled 8-31, because the copy's one added
+filter line (25) ends the clone. A copy with an edit in its middle is
+reported up to the first edit, or not at all when the unchanged prefix is
+shorter than the thresholds.
+
 Severity mismatches are all SQL injection labeled critical (request-derived
 input) where the rule reports the taxonomy default, major.
 
 ### What changed in the rules
+
+#### `rule-baseline-v3`: duplicate code (roadmap 1.6)
+
+`MAINTAINABILITY_DUPLICATE_CODE` was the only taxonomy ID with no rule. It is
+now detected by token-based clone detection (`apps/ml-worker/app/duplicate_code.py`)
+over the added lines of every reviewed Python, JavaScript, TypeScript and
+Java hunk in a request, in diff and single-file mode:
+
+- Added lines are lexed with the shared lexer (comments dropped, string
+  bodies emptied) and normalized: identifiers become `ID`, numbers `NUM`,
+  strings `STR`; keywords and punctuation stay.
+- Lines without logic are skipped: blank and punctuation-only lines,
+  imports, decorators/annotations, declarations and literal data with no call
+  or operator (fields, config entries, constructor assignments), and
+  getter/setter/predicate declarations with their one-name bodies. Context
+  lines split a copy; test files are not checked.
+- Windows of 6 statements are hashed; a window seen earlier (another file,
+  another hunk, or earlier in the same hunk without overlap) seeds a block
+  that grows while statements stay equal and identifiers are renamed
+  one-to-one. A block is reported once, on the later copy, when it has at
+  least 6 statements (`DUPLICATE_MIN_STATEMENTS`), 40 normalized tokens
+  (`DUPLICATE_MIN_TOKENS`) and 4 distinct statement shapes.
+- Evidence names both locations and the copy's first line
+  (`src/b.py:12-19 duplicates src/a.py:3-10: def build(...)`), through the
+  same secret redaction as other rules.
+- Cost is linear in added statements: each window is hashed once, at most 4
+  earlier occurrences are tried, and windows inside an examined block are not
+  re-seeded. The quadratic-loop rule's per-loop list copy, which dominated
+  the 200 KB adversarial input, was also removed.
+
+#### `rule-baseline-v2`
 
 Every change below was motivated by a dev error; see the commit message of
 `37e3e14` for the full list.
@@ -233,18 +333,21 @@ Every change below was motivated by a dev error; see the commit message of
   (`**kwargs`, `...options`). The N+1 rule also recognises HTTP verbs other
   than `get`.
 
-The engine now reports `modelVersion: rule-baseline-v2`.
+The engine now reports `modelVersion: rule-baseline-v3`.
 
 ## Limitations
 
-- **Synthetic and small.** 21 PRs and 40 supported findings. Per-antiPattern
+- **Synthetic and small.** 24 PRs and 43 supported findings. Per-antiPattern
   rows have one to four positives, so one fixture moves a row from 0 to 1.
   Treat the numbers as regression signals for these rules, not as an estimate
   of precision on real pull requests.
 - **Written by the same team that tuned the rules.** The held-out split guards
   against tuning on the evaluated cases, not against shared blind spots in
-  how fixtures and rules were imagined. The dev split is now fitted (F1 0.98);
-  the held-out drop to 0.90 is the more honest figure.
+  how fixtures and rules were imagined. The dev split is fitted (F1 0.98);
+  the held-out F1 of 0.91 is the more honest figure.
+- **Duplicate code is measured on three positives.** Only clones among the
+  request's added lines are found; a copy of code that already exists in the
+  repository, or one whose middle was edited, is missed or partly reported.
 - **One annotator.** Labels follow the policy above but were not
   independently adjudicated.
 - **No model or LLM results.** No promoted checkpoint exists, so the model
@@ -252,6 +355,8 @@ The engine now reports `modelVersion: rule-baseline-v2`.
 - **Rules are lexical.** The lexer does not model regex literals, nested
   template expressions, or strings and comments opened before the hunk. Data
   flow (is a value user-controlled?) and cross-file reasoning are out of
-  scope; cross-file fixtures test localization of the sink only.
+  scope; cross-file fixtures test localization of the sink only. The
+  duplicate-code rule is the one cross-hunk rule, and it compares token
+  shapes, not behaviour.
 - **Latency and memory are host-specific** and exclude HTTP and JSON
   overhead unless `--worker-url` is used.

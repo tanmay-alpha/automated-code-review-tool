@@ -55,6 +55,17 @@ def test_findings_are_localized_and_carry_reviewer_guidance() -> None:
     assert finding.evidence == "print(x)"
 
 
+_REPORT = (
+    "def build_report(rows, owner):",
+    '    report = new_report(owner, kind="weekly")',
+    "    for row in rows:",
+    "        if row.hidden:",
+    "            continue",
+    '        report["items"].append({"id": row.id, "label": row.label.strip()})',
+    '    report["count"] = len(report["items"])',
+    '    report["empty"] = not report["items"]',
+)
+
 _EVERY_RULE_DIFF = (
     _diff(
         "svc.py",
@@ -77,6 +88,8 @@ _EVERY_RULE_DIFF = (
         "",
     )
     + _diff("Client.java", "HttpClient client = HttpClient.newHttpClient();")
+    + _diff("report.py", *_REPORT)
+    + _diff("summary.py", *_REPORT)
 )
 
 
@@ -103,6 +116,9 @@ def test_evidence_is_the_triggering_added_line() -> None:
     assert by_rule["PERFORMANCE_N_PLUS_ONE"].evidence == "db.execute(sql, (uid,))"
     assert by_rule["PERFORMANCE_QUADRATIC_LOOP"].evidence == "for other in ids:"
     assert by_rule["MAINTAINABILITY_COMMENTED_CODE"].evidence == "# def total(items):"
+    assert by_rule["MAINTAINABILITY_DUPLICATE_CODE"].evidence == (
+        "summary.py:1-8 duplicates report.py:1-8: def build_report(rows, owner):"
+    )
     long_line = by_rule["READABILITY_LONG_METHOD"].evidence
     assert long_line is not None
     assert len(long_line) == EVIDENCE_MAX_CHARS and long_line.endswith("…")

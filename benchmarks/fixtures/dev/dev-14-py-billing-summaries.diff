@@ -1,0 +1,82 @@
+diff --git a/app/billing/invoices.py b/app/billing/invoices.py
+index 2222222..3333333 100644
+--- a/app/billing/invoices.py
++++ b/app/billing/invoices.py
+@@ -6,5 +6,33 @@
+ logger = logging.getLogger(__name__)
+ 
+ 
++class InvoiceRequest:
++    def __init__(self, order_id, amount, currency, reason, requested_by, channel):
++        self.order_id = order_id
++        self.amount = amount
++        self.currency = currency
++        self.reason = reason
++        self.requested_by = requested_by
++        self.channel = channel
++
++
+ def load_invoice(repository, invoice_id):
++    if not invoice_id:
++        raise ValueError("invoice_id is required")
+     return repository.get(Invoice, invoice_id)
++
++
++# Totals are computed in the invoice currency only; rows in another
++# currency are skipped and logged so finance can reconcile them by hand
++# before the monthly close.
++def summarize_invoices(invoices, currency):
++    totals = {"count": 0, "gross": Decimal("0"), "tax": Decimal("0")}
++    for invoice in invoices:
++        if invoice.currency != currency:
++            logger.warning("Skipping invoice %s in %s", invoice.id, invoice.currency)
++            continue
++        totals["count"] += 1
++        totals["gross"] += invoice.amount
++        totals["tax"] += invoice.amount * invoice.tax_rate
++    totals["net"] = totals["gross"] - totals["tax"]
++    return totals
+diff --git a/app/billing/refunds.py b/app/billing/refunds.py
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/app/billing/refunds.py
+@@ -0,0 +1,38 @@
++import logging
++from decimal import Decimal
++
++from app.billing.models import Refund
++
++logger = logging.getLogger(__name__)
++
++
++class RefundRequest:
++    def __init__(self, order_id, amount, currency, reason, requested_by, channel):
++        self.order_id = order_id
++        self.amount = amount
++        self.currency = currency
++        self.reason = reason
++        self.requested_by = requested_by
++        self.channel = channel
++
++
++def load_refund(repository, refund_id):
++    if not refund_id:
++        raise ValueError("refund_id is required")
++    return repository.get(Refund, refund_id)
++
++
++# Totals are computed in the invoice currency only; rows in another
++# currency are skipped and logged so finance can reconcile them by hand
++# before the monthly close.
++def summarize_refunds(refunds, currency):
++    totals = {"count": 0, "gross": Decimal("0"), "tax": Decimal("0")}
++    for refund in refunds:
++        if refund.currency != currency:
++            logger.warning("Skipping refund %s in %s", refund.id, refund.currency)
++            continue
++        totals["count"] += 1
++        totals["gross"] += refund.amount
++        totals["tax"] += refund.amount * refund.tax_rate
++    totals["net"] = totals["gross"] - totals["tax"]
++    return totals

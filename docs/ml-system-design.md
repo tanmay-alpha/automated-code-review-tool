@@ -6,6 +6,26 @@ no dataset and no trained checkpoint; an optional multi-label checkpoint is only
 loaded after it has been trained, evaluated, and explicitly promoted with the
 tooling in `apps/ml-worker/training`.
 
+## Rule engine
+
+`apps/ml-worker/app/fallback_scanner.py` (`modelVersion: rule-baseline-v3`)
+has a deterministic rule for every anti-pattern ID in the taxonomy, on
+Python, JavaScript, TypeScript and Java. Rules are hunk-local except
+`MAINTAINABILITY_DUPLICATE_CODE`: `app/duplicate_code.py` normalizes the
+lexed added lines of all reviewed hunks in a request (identifiers, numbers
+and strings become placeholders; imports, declarations, literal data and
+accessors are skipped) and reports a block of at least 6 statements and 40
+tokens (`DUPLICATE_MIN_STATEMENTS`, `DUPLICATE_MIN_TOKENS`) that repeats an
+earlier added block under a one-to-one renaming, on the later copy. Test
+files are not checked, and code that already exists in the repository is not
+compared.
+
+On the PR-level benchmark ([review-benchmark.md](review-benchmark.md),
+24 synthetic fixtures) the engine scores P 0.963 / R 1.000 / F1 0.981 on dev
+and P 0.938 / R 0.882 / F1 0.909 on held-out. The training rule baseline
+(`training/baselines.py`) scores each stored hunk on its own, so there the
+duplicate-code rule only sees clones within one hunk.
+
 ## Canonical contracts
 
 - `taxonomy/anti_patterns.yaml` defines the semantic taxonomy version and the

@@ -1,0 +1,30 @@
+id: dev-15-java-account-status
+title: 'Java account service: freeze copied from suspend in the same hunk; identical bean accessors and test setup decoys'
+provenance: Synthetic. Hand-written for this benchmark; not copied from any repository or prior benchmark.
+expected:
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: src/main/java/com/example/accounts/AccountService.java
+  lines: [34, 43]
+  severity: minor
+  note: freeze repeats suspend (lines 22-31) except for the target status and audit event.
+negatives:
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: src/main/java/com/example/accounts/AccountService.java
+  lines: [22, 32]
+  reason: First occurrence; the finding belongs on the later copy.
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: src/main/java/com/example/accounts/AccountService.java
+  lines: [46, 52]
+  reason: Two one-line status predicates.
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: src/main/java/com/example/accounts/AccountSummary.java
+  lines: [1, 61]
+  reason: Field declarations and getters/setters are boilerplate.
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: src/main/java/com/example/accounts/AccountView.java
+  lines: [1, 61]
+  reason: Same accessors as AccountSummary; boilerplate, not logic.
+- antiPattern: MAINTAINABILITY_DUPLICATE_CODE
+  file: src/test/java/com/example/accounts/AccountServiceTest.java
+  lines: [15, 37]
+  reason: Repeated arrange/act/assert setup in tests.

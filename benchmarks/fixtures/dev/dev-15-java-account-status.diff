@@ -1,0 +1,219 @@
+diff --git a/src/main/java/com/example/accounts/AccountService.java b/src/main/java/com/example/accounts/AccountService.java
+index 2222222..3333333 100644
+--- a/src/main/java/com/example/accounts/AccountService.java
++++ b/src/main/java/com/example/accounts/AccountService.java
+@@ -18,4 +18,36 @@
+         return repository.findById(accountId)
+             .orElseThrow(() -> new AccountNotFoundException(accountId));
+     }
++
++    public Account suspend(String accountId, String operator, String reason) {
++        Account account = find(accountId);
++        if (account.getStatus() == AccountStatus.CLOSED) {
++            throw new IllegalStateException("Account is closed: " + accountId);
++        }
++        account.setStatus(AccountStatus.SUSPENDED);
++        account.setUpdatedAt(Instant.now(clock));
++        repository.save(account);
++        auditLog.record(operator, "account.suspended", accountId, reason);
++        return account;
++    }
++
++    public Account freeze(String accountId, String operator, String reason) {
++        Account account = find(accountId);
++        if (account.getStatus() == AccountStatus.CLOSED) {
++            throw new IllegalStateException("Account is closed: " + accountId);
++        }
++        account.setStatus(AccountStatus.FROZEN);
++        account.setUpdatedAt(Instant.now(clock));
++        repository.save(account);
++        auditLog.record(operator, "account.frozen", accountId, reason);
++        return account;
++    }
++
++    public boolean isActive(String accountId) {
++        return find(accountId).getStatus() == AccountStatus.ACTIVE;
++    }
++
++    public boolean isClosed(String accountId) {
++        return find(accountId).getStatus() == AccountStatus.CLOSED;
++    }
+ }
+diff --git a/src/main/java/com/example/accounts/AccountSummary.java b/src/main/java/com/example/accounts/AccountSummary.java
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/src/main/java/com/example/accounts/AccountSummary.java
+@@ -0,0 +1,61 @@
++package com.example.accounts;
++
++import java.time.Instant;
++import java.util.List;
++
++public class AccountSummary {
++    private String id;
++    private String owner;
++    private long balanceCents;
++    private boolean active;
++    private Instant updatedAt;
++    private List<String> tags;
++
++    public String getId() {
++        return id;
++    }
++
++    public void setId(String id) {
++        this.id = id;
++    }
++
++    public String getOwner() {
++        return owner;
++    }
++
++    public void setOwner(String owner) {
++        this.owner = owner;
++    }
++
++    public long getBalanceCents() {
++        return balanceCents;
++    }
++
++    public void setBalanceCents(long balanceCents) {
++        this.balanceCents = balanceCents;
++    }
++
++    public boolean isActive() {
++        return active;
++    }
++
++    public void setActive(boolean active) {
++        this.active = active;
++    }
++
++    public Instant getUpdatedAt() {
++        return updatedAt;
++    }
++
++    public void setUpdatedAt(Instant updatedAt) {
++        this.updatedAt = updatedAt;
++    }
++
++    public List<String> getTags() {
++        return tags;
++    }
++
++    public void setTags(List<String> tags) {
++        this.tags = tags;
++    }
++}
+diff --git a/src/main/java/com/example/accounts/AccountView.java b/src/main/java/com/example/accounts/AccountView.java
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/src/main/java/com/example/accounts/AccountView.java
+@@ -0,0 +1,61 @@
++package com.example.accounts;
++
++import java.time.Instant;
++import java.util.List;
++
++public class AccountView {
++    private String id;
++    private String owner;
++    private long balanceCents;
++    private boolean active;
++    private Instant updatedAt;
++    private List<String> tags;
++
++    public String getId() {
++        return id;
++    }
++
++    public void setId(String id) {
++        this.id = id;
++    }
++
++    public String getOwner() {
++        return owner;
++    }
++
++    public void setOwner(String owner) {
++        this.owner = owner;
++    }
++
++    public long getBalanceCents() {
++        return balanceCents;
++    }
++
++    public void setBalanceCents(long balanceCents) {
++        this.balanceCents = balanceCents;
++    }
++
++    public boolean isActive() {
++        return active;
++    }
++
++    public void setActive(boolean active) {
++        this.active = active;
++    }
++
++    public Instant getUpdatedAt() {
++        return updatedAt;
++    }
++
++    public void setUpdatedAt(Instant updatedAt) {
++        this.updatedAt = updatedAt;
++    }
++
++    public List<String> getTags() {
++        return tags;
++    }
++
++    public void setTags(List<String> tags) {
++        this.tags = tags;
++    }
++}
+diff --git a/src/test/java/com/example/accounts/AccountServiceTest.java b/src/test/java/com/example/accounts/AccountServiceTest.java
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/src/test/java/com/example/accounts/AccountServiceTest.java
+@@ -0,0 +1,38 @@
++package com.example.accounts;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.when;
++
++import java.time.Clock;
++import java.time.Instant;
++import java.time.ZoneOffset;
++import java.util.Optional;
++import org.junit.jupiter.api.Test;
++
++class AccountServiceTest {
++    @Test
++    void suspendRecordsAudit() {
++        AccountRepository repository = mock(AccountRepository.class);
++        AuditLog auditLog = mock(AuditLog.class);
++        Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
++        AccountService service = new AccountService(repository, auditLog, clock);
++        when(repository.findById("acc-1")).thenReturn(Optional.of(new Account("acc-1")));
++        Account account = service.suspend("acc-1", "ops", "fraud check");
++        assertEquals(AccountStatus.SUSPENDED, account.getStatus());
++        verify(auditLog).record("ops", "account.suspended", "acc-1", "fraud check");
++    }
++
++    @Test
++    void freezeRecordsAudit() {
++        AccountRepository repository = mock(AccountRepository.class);
++        AuditLog auditLog = mock(AuditLog.class);
++        Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
++        AccountService service = new AccountService(repository, auditLog, clock);
++        when(repository.findById("acc-1")).thenReturn(Optional.of(new Account("acc-1")));
++        Account account = service.freeze("acc-1", "ops", "court order");
++        assertEquals(AccountStatus.FROZEN, account.getStatus());
++        verify(auditLog).record("ops", "account.frozen", "acc-1", "court order");
++    }
++}

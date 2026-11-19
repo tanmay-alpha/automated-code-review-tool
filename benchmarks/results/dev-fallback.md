@@ -1,31 +1,32 @@
 # Benchmark: dev / fallback
 
-13 PRs, 24 supported expected findings, 7 unsupported defects, 33 labeled negatives. Match tolerance: ±3 lines.
+15 PRs, 26 supported expected findings, 7 unsupported defects, 43 labeled negatives. Match tolerance: ±3 lines.
 
 | Metric | Value |
 | --- | --- |
-| Precision | 0.960 |
+| Precision | 0.963 |
 | Recall (supported) | 1.000 |
-| F1 | 0.980 |
-| TP / FP / FN | 24 / 1 / 0 |
-| False positives per PR | 0.077 |
+| F1 | 0.981 |
+| TP / FP / FN | 26 / 1 / 0 |
+| False positives per PR | 0.067 |
 | FPs on labeled decoys | 1 |
-| Severity accuracy (matched) | 0.917 |
+| Severity accuracy (matched) | 0.923 |
 | Line localization accuracy | 1.000 |
 | Hunk localization accuracy | 1.000 |
 | Near misses (right hunk, wrong lines) | 0 |
-| Coverage of all labeled defects | 0.774 |
+| Coverage of all labeled defects | 0.788 |
 | Unsupported defects (never counted) | 7 |
-| Unsupported-file rate | 0.296 |
+| Unsupported-file rate | 0.242 |
 | Findings with all guidance fields | 1.000 |
-| Latency p50 / p95 (ms) | 0.565 / 0.807 |
-| Peak Python heap (KiB) | 22.800 |
+| Latency p50 / p95 (ms) | 0.939 / 3.593 |
+| Peak Python heap (KiB) | 97.500 |
 
 ## Confusion by anti-pattern
 
 | antiPattern | TP | FP | FN | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `MAINTAINABILITY_COMMENTED_CODE` | 1 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+| `MAINTAINABILITY_DUPLICATE_CODE` | 2 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | `MAINTAINABILITY_PRINT_STATEMENT` | 2 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | `PERFORMANCE_N_PLUS_ONE` | 3 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | `PERFORMANCE_QUADRATIC_LOOP` | 1 | 0 | 0 | 1.000 | 1.000 | 1.000 |
@@ -41,7 +42,7 @@
 
 | Category | TP | FP | FN | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
-| MAINTAINABILITY | 3 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+| MAINTAINABILITY | 5 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | PERFORMANCE | 4 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | READABILITY | 2 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | RELIABILITY | 7 | 0 | 0 | 1.000 | 1.000 | 1.000 |
@@ -64,6 +65,8 @@
 | dev-11-js-order-service | 3 | 0 | 3 | 0 | 0 |
 | dev-12-py-cli-and-long-statement | 1 | 0 | 1 | 0 | 0 |
 | dev-13-py-unicode-path | 2 | 0 | 2 | 0 | 0 |
+| dev-14-py-billing-summaries | 1 | 0 | 1 | 0 | 0 |
+| dev-15-java-account-status | 1 | 0 | 1 | 0 | 0 |
 
 ## Errors
 

@@ -1,6 +1,7 @@
 """Environment-backed ML worker configuration."""
 from __future__ import annotations
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,6 +35,10 @@ class Settings(BaseSettings):
     MODEL_STRIDE: int = 64
     # Max seconds before the request degrades to the fallback engine.
     ML_INFERENCE_TIMEOUT_S: float = 30.0
+    # Rule engine duplicate-code detector: a reported clone spans at least
+    # this many non-boilerplate added statements and normalized tokens.
+    DUPLICATE_MIN_STATEMENTS: int = Field(default=6, ge=2)
+    DUPLICATE_MIN_TOKENS: int = Field(default=40, ge=1)
 
 
 settings = Settings()
