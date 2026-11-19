@@ -6,14 +6,15 @@ findings and a quality score, and posts a summary comment back on the PR. The
 same detection is available from a VS Code extension and a GitHub Action.
 
 > **Detection status:** the detector that runs by default is a deterministic,
-> rule-based scanner (`MODEL_NAME=none`, reporting `modelVersion: rule-baseline-v2`).
+> rule-based scanner (`MODEL_NAME=none`, reporting `modelVersion: rule-baseline-v3`).
 > The repository also contains a CodeBERT multi-label training and serving pipeline.
 > No trained checkpoint or labelled dataset is shipped, and no model accuracy figures
 > are claimed.
 >
-> On a benchmark of 21 synthetic PR-level diffs (`benchmarks/run_benchmark.py`),
-> the rule engine achieves held-out **Precision 0.933, Recall 0.875, and F1 0.903**
-> across 8 held-out PRs (14 TP, 1 FP, 2 FN). *Limitations:* 21 PRs and 40 supported
+> On a benchmark of 24 synthetic PR-level diffs (`benchmarks/run_benchmark.py`),
+> the rule engine achieves held-out **Precision 0.938, Recall 0.882, and F1 0.909**
+> across 9 held-out PRs (15 TP, 1 FP, 2 FN); dev is P 0.963 / R 1.000 / F1 0.981
+> (26 TP, 1 FP, 0 FN). *Limitations:* 24 PRs and 43 supported
 > findings; per-antiPattern rows have one to four positives, so one fixture moves a
 > row from 0 to 1. Treat the numbers as regression signals for these rules, not as an
 > estimate of precision on real pull requests. Full benchmark methodology, splits,
@@ -89,10 +90,15 @@ start if the table is empty.
 | Performance | `PERFORMANCE_N_PLUS_ONE`, `PERFORMANCE_QUADRATIC_LOOP` |
 | Reliability | `RELIABILITY_BROAD_EXCEPTION`, `RELIABILITY_MISSING_TIMEOUT` |
 | Readability | `READABILITY_MAGIC_NUMBER`, `READABILITY_LONG_METHOD` |
-| Maintainability | `MAINTAINABILITY_DUPLICATE_CODE`\*, `MAINTAINABILITY_COMMENTED_CODE`, `MAINTAINABILITY_PRINT_STATEMENT` |
+| Maintainability | `MAINTAINABILITY_DUPLICATE_CODE`, `MAINTAINABILITY_COMMENTED_CODE`, `MAINTAINABILITY_PRINT_STATEMENT` |
 
-\* Model-only label. The rule scanner has no rule for `MAINTAINABILITY_DUPLICATE_CODE`,
-so the default deployment never reports it. `RELIABILITY_MISSING_TIMEOUT` is rule-supported
+`MAINTAINABILITY_DUPLICATE_CODE` is a token-based clone detector over the added
+lines of a request: names and literals are normalized (renames must map
+one-to-one), boilerplate (imports, annotations, getters/setters, declarations,
+comments) is skipped, and a copy fires only at ≥ 6 statements, ≥ 40 tokens and
+≥ 4 distinct statement shapes (`DUPLICATE_MIN_STATEMENTS`, `DUPLICATE_MIN_TOKENS`).
+It reports the later copy and names both locations. Test files are not checked.
+`RELIABILITY_MISSING_TIMEOUT` is rule-supported
 across Python (`requests`, `urlopen`), JavaScript/TypeScript (`fetch`, `axios`),
 and Java (`HttpClient`).
 
@@ -105,11 +111,11 @@ a PR diff (Markdown, config, etc.) are skipped.
 | --- | --- | --- |
 | GET | `/api/auth/github`, `/api/auth/callback` | GitHub OAuth (state-checked, redirects with `?authError=<code>` on failure) |
 | GET | `/api/auth/me` | JWT cookie (`__Host-accessToken` in production) |
-| POST | `/api/auth/refresh`, `/api/auth/logout` | refresh cookie (`__Host-refreshToken`) / JWT |
+| POST | `/api/auth/refresh`, `/api/auth/logout` | refresh cookie (`__Host-refreshToken`) / JWT; logout ends only this device's session |
 | POST | `/api/auth/logout-all` | JWT (invalidates all active access and refresh tokens across all devices via user token version) |
 | GET/POST/DELETE | `/api/auth/api-keys[/{id}]` | JWT |
 | GET/POST/DELETE | `/api/repos`, `/api/repos/connect`, `/api/repos/{id}` | JWT, owner-scoped |
-| GET | `/api/repos/{id}/prs` | JWT, owner-scoped, paginated (`repo_id, created_at DESC` indexed) |
+| GET | `/api/repos/{id}/prs` | JWT, owner-scoped, paginated (`repo_id, created_at DESC` indexed); stable page DTO `{content, page:{size, number, totalElements, totalPages}}` |
 | GET/PUT | `/api/repos/{id}/settings` | JWT, owner-scoped (enabled rules, min severity/confidence, comment flags, languages) |
 | GET | `/api/reviews/{prId}` | JWT, owner-scoped |
 | GET | `/api/reviews/{prId}/runs` | JWT, owner-scoped (newest-first review delivery and publication history, max 50) |
@@ -164,11 +170,24 @@ a PR diff (Markdown, config, etc.) are skipped.
   instead of being retried.
 - **Explicit Redis-outage policy.** Auth paths fail closed: if the token
   blacklist can't be checked, the API returns 503 rather than accepting a
-  possibly revoked token. Rate limiters fail open and log a warning.
+  possibly revoked token. The one exception is `GET /api/diagnostics`, which
+  is read-only and is how an operator sees that Redis is down; it is still
+  served on signature, expiry, issuer/audience and token-version checks.
+  Rate limiters fail open and log a warning.
+- **Per-device sessions.** JWTs carry `iss`/`aud`, which are required on
+  verification. Each login gets its own refresh session (`sid` claim, Redis key
+  `session:refresh:<user>:<sid>`), rotated by an atomic compare-and-set, so
+  signing in on a second device or logging out on one device leaves the
+  others alone. "Sign out everywhere" bumps the user's token version.
 - **Secrets handling.** GitHub OAuth tokens and webhook secrets are encrypted at
-  rest (AES-256-GCM), and API keys are stored as bcrypt hashes. Hunks are
+  rest (AES-256-GCM), and API keys are stored as bcrypt hashes behind a 64-bit
+  lookup prefix; unknown, revoked and wrong keys all cost one bcrypt comparison,
+  so response timing doesn't reveal which prefixes exist. Hunks are
   passed through a secret redactor before they're written to dataset tables.
   The worker gets raw code, because detecting hard-coded secrets needs it.
+- **Generic server errors.** Only explicit client-validation exceptions return
+  their message; any other exception (including `IllegalArgumentException`)
+  becomes a fixed `INTERNAL_ERROR` 500 with the stack trace in the log only.
 - **Transactional outbox.** Findings, code samples and outbox rows are written
   in one transaction. A scheduled processor claims outbox rows with
   `SELECT … FOR UPDATE SKIP LOCKED` and a lease, so a crash can't lose an event.
@@ -285,7 +304,7 @@ Spring Boot API, and the Next.js dashboard. CI validates it against Render's pub
 
 - [Engineering Audit & Findings Tracker](docs/engineering-audit.md) — Comprehensive hardening audit and consolidated defect tracker.
 - [Application Security Review](docs/security-review.md) — Threat model, CSRF/origin analysis, session controls, and ASVS 5.0 audit.
-- [Review Benchmark Methodology & Results](docs/review-benchmark.md) — PR-level benchmark harness, 21 fixtures, metrics, and confusion matrices.
+- [Review Benchmark Methodology & Results](docs/review-benchmark.md) — PR-level benchmark harness, 24 fixtures, metrics, and confusion matrices.
 - [Production Release Checklist](docs/release-checklist.md) — Source gates, environment configs, deployment verifications, and rollback steps.
 - [Product & Engineering Roadmap](docs/roadmap.md) — Deferred items, GitHub App migration, Tree-sitter AST, and future milestones.
 - [ML System Design & Training](docs/ml-system-design.md) — ML worker architecture, CodeBERT training pipelines, and promotion gates.

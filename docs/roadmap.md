@@ -46,7 +46,7 @@ Additionally, a single GitHub App-level webhook URL replaces individual per-repo
 - **Tracking:** Follow-up to BNC-01 and ML system design
 
 #### Rationale
-ACRT includes a complete CodeBERT multi-label training and serving infrastructure under `apps/ml-worker/training/` and `apps/ml-worker/app/model.py`. However, the tool ships with `MODEL_NAME=none` (serving the deterministic `rule-baseline-v2` scanner) because no publicly vetted, annotated dataset of PR diffs with ground-truth code review findings is packaged with the repository.
+ACRT includes a complete CodeBERT multi-label training and serving infrastructure under `apps/ml-worker/training/` and `apps/ml-worker/app/model.py`. However, the tool ships with `MODEL_NAME=none` (serving the deterministic `rule-baseline-v3` scanner) because no publicly vetted, annotated dataset of PR diffs with ground-truth code review findings is packaged with the repository.
 
 To promote any fine-tuned transformer or neural model to production, it must be evaluated on an independent, realistically sized benchmark. Untrained or unvalidated models risk high hallucination rates, erratic false positives on idiomatic constructs, and substantial memory/latency overhead (>100 ms per diff hunk vs. <1 ms for rules).
 
@@ -55,7 +55,7 @@ To promote any fine-tuned transformer or neural model to production, it must be 
 2. Dataset splits are verified using `apps/ml-worker/training/validate_dataset.py` to ensure zero cross-split leakage of identical added lines or hunk hashes across train, validation, and test splits (TRN-01).
 3. The benchmark evaluation harness (`benchmarks/run_benchmark.py`) executes with `--engine model` and produces reproducible results in `benchmarks/results/`.
 4. The candidate model meets the promotion criteria defined in `docs/ml-system-design.md`:
-   - Outperforms the rule baseline on held-out precision ($P \ge 0.933$) and recall ($R \ge 0.875$) without regressing precision on security anti-patterns (`SECURITY_HARDCODED_SECRET`, `SECURITY_SQL_INJECTION`, `SECURITY_WEAK_CRYPTO`).
+   - Outperforms the rule baseline on held-out precision ($P \ge 0.938$) and recall ($R \ge 0.882$) without regressing precision on security anti-patterns (`SECURITY_HARDCODED_SECRET`, `SECURITY_SQL_INJECTION`, `SECURITY_WEAK_CRYPTO`).
    - Inference latency on CPU remains bounded ($p95 \le 50\text{ ms}$ per hunk).
    - Peak memory usage does not exceed container allocations ($< 1\text{ GiB}$).
 
@@ -89,7 +89,7 @@ When the immediate peer IP falls within `10.0.0.0/8`, `AuthRateLimitFilter` trus
 - **Tracking:** Review Benchmark limitations follow-up
 
 #### Rationale
-The 21 PR fixtures (13 dev, 8 heldout) in `benchmarks/fixtures/` and their ground-truth labels were authored by the same engineering team that tuned the rule heuristics (`app/fallback_scanner.py` and `app/code_lexer.py`). Although the held-out split was isolated prior to rule freezing to avoid direct over-fitting, single-annotator ground truth retains inherent risks of blind spots, idiosyncratic test cases, and shared assumptions between the test suite and the implementation.
+The 24 PR fixtures (15 dev, 9 heldout) in `benchmarks/fixtures/` and their ground-truth labels were authored by the same engineering team that tuned the rule heuristics (`app/fallback_scanner.py`, `app/duplicate_code.py` and `app/code_lexer.py`). Although the held-out split was isolated prior to rule freezing to avoid direct over-fitting, single-annotator ground truth retains inherent risks of blind spots, idiosyncratic test cases, and shared assumptions between the test suite and the implementation.
 
 #### Acceptance Criteria
 1. The 21 benchmark fixtures and their `expected` / `negatives` YAML files are independently reviewed by at least two external senior software engineers and application security specialists.
@@ -106,7 +106,7 @@ The 21 PR fixtures (13 dev, 8 heldout) in `benchmarks/fixtures/` and their groun
 - **Tracking:** Rule engine evolution
 
 #### Rationale
-The current rule engine in `apps/ml-worker/app/fallback_scanner.py` utilizes regex patterns augmented by `app/code_lexer.py` to mask comments and string literals. While this achieved an impressive held-out precision of 0.933 (eliminating false positives from comment mentions like `// console.log`), regex heuristics cannot:
+The current rule engine in `apps/ml-worker/app/fallback_scanner.py` utilizes regex patterns augmented by `app/code_lexer.py` to mask comments and string literals. While this achieved a held-out precision of 0.938 (eliminating false positives from comment mentions like `// console.log`), regex heuristics cannot:
 - Model syntactic scopes across multi-line statements or nested functions.
 - Parse complex expressions (nested template strings, JSX/TSX elements, complex lambda bodies).
 - Distinguish whether an identifier in a loop originates from an outer scope or an iterated collection.
@@ -126,22 +126,14 @@ Migrating the rule engine from lexical regex scanning to concrete syntax tree (C
 
 ---
 
-### 1.6 Semantic Duplicate Detection (`MAINTAINABILITY_DUPLICATE_CODE`)
+### 1.6 Semantic Duplicate Detection (`MAINTAINABILITY_DUPLICATE_CODE`) — Done
 
 - **Category:** Rule Coverage & Anti-Pattern Detection
-- **Priority:** Low
-- **Tracking:** Taxonomy completeness
+- **Status:** Shipped in `rule-baseline-v3` (`apps/ml-worker/app/duplicate_code.py`)
 
-#### Rationale
-`MAINTAINABILITY_DUPLICATE_CODE` is currently the only anti-pattern in `taxonomy/anti_patterns.yaml` that is marked `trainable: true` but has no corresponding rule in `fallback_scanner.py`. Detecting duplicated code blocks in unified PR diffs is impossible with simple regex without triggering massive false positive rates on short idiomatic phrases, boilerplate declarations, and repetitive imports.
+Token-based clone detection over the added lines of a request (diff and single-file mode): identifiers and literals are normalized with a one-to-one rename mapping; imports, annotations, declarations, getters/setters and comments are skipped; a copy fires at ≥ 6 statements, ≥ 40 normalized tokens and ≥ 4 distinct statement shapes (`DUPLICATE_MIN_STATEMENTS`, `DUPLICATE_MIN_TOKENS`). One finding per copied block, on the later copy, with redacted evidence naming both locations. Fixtures `dev-14`, `dev-15` and `heldout-09` (written before the rule) score 3 TP / 0 FP / 0 FN with no decoy firing; see [Review Benchmark](review-benchmark.md).
 
-#### Acceptance Criteria
-1. Implement a token-based or AST-based clone detector in `apps/ml-worker` that compares added lines within a diff against:
-   - Sibling hunks in the same pull request.
-   - Existing functions within the modified source files.
-2. Normalized token sequences (stripping variable names, comments, and formatting) evaluated with a configurable threshold (e.g. minimum 6 consecutive statements or 40 tokens).
-3. Rule produces accurate line ranges and redacted evidence showing both duplicate instances.
-4. Evaluated against dedicated duplicate-code fixtures in `benchmarks/fixtures/` with precision $\ge 0.90$.
+**Remaining gap:** comparison against *unchanged* code in the modified files (the original acceptance criterion's "existing functions") needs full file contents, which the worker does not receive; unchanged lines currently split a copy. This belongs with 1.5 (Tree-sitter) once the API sends file context.
 
 ---
 
